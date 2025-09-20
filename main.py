@@ -1,8 +1,7 @@
-from moviepy.editor import VideoFileClip, CompositeVideoClip, TextClip
+import sys, os, argparse
+from moviepy.editor import VideoFileClip, CompositeVideoClip, TextClip, ColorClip
 import whisper_timestamped as whisper
 
-
-# Look into from moviepy.video.tools.subtitles import SubtitlesClip
 
 
 def get_transcribed_text(filename):
@@ -62,6 +61,7 @@ def get_text_clips(text, video_size=(1280, 720), margin_bottom=22, line_spacing=
             word_text = word["text"]
             word_start = word["start"]
 
+            # Create text clip
             clip = TextClip(
                 word_text,
                 fontsize=44,
@@ -81,51 +81,92 @@ def get_text_clips(text, video_size=(1280, 720), margin_bottom=22, line_spacing=
             base_y = video_height - margin_bottom - block_height
             y_offset = base_y + (line_index * line_spacing)
 
+            # Create background box
+            bg_height = word_height - 15  # reduce top padding
+            bg = ColorClip(size=(word_width + 20, bg_height), color=(0, 0, 0)) \
+                    .set_start(word_start) \
+                    .set_end(sentence_end) \
+                    .set_position((x_cursor - 10, y_offset + 10))
+
+
+            # Position text
             clip = clip.set_position((x_cursor, y_offset))
             x_cursor += word_width + 10
+
+            # Add both to line
+            line_clips.append(bg)
             line_clips.append(clip)
 
         text_clip_array.extend(line_clips)
 
     return text_clip_array
 
+# Full video generation 
+def generate_full_video(filename):
+    output_filename = os.path.splitext(filename)[0] + "_subtitled.mp4"
+    # load video clip as VideoFileClip
+    original_clip = VideoFileClip(filename)
+    # Transcribe video using whisper
+    transcribed_text = get_transcribed_text(filename)
+    # use transcription to generate TextClips for each word
+    text_clips = get_text_clips(transcribed_text, video_size=original_clip.size)
+    # Combine original clip with the textclips
+    final_video = CompositeVideoClip([original_clip] + text_clips)
+    final_video.write_videofile(output_filename)
 
 
-filename = "./Deadstream.mp4"
-
-testfilename = "./house_example.mp4"
-
-# for full video
-
-'''
-# load video clip as VideoFileClip
-original_clip = VideoFileClip(testfilename)
-# Transcribe video using whisper
-transcribed_text = get_transcribed_text(testfilename)
-# use transcription to generate TextClips for each word
-#text_clips = get_text_clips3(transcribed_text)
-text_clips = get_text_clips(transcribed_text, video_size=original_clip.size)
-# Combine original clip with the textclips
-final_video = CompositeVideoClip([original_clip] + text_clips)
-final_video.write_videofile("test.mp4")
-
-
-'''
 # Testing  video
+def test_video_output(filename):
+    temp_trimmed = "temp_trimmed.mp4"
+    # Load full video
+    original_clip = VideoFileClip(filename)
+    # Trim to first 3 minutes (180 seconds)
+    test_clip = original_clip.subclip(0, 180)
+    test_clip.write_videofile(temp_trimmed, codec="libx264", fps=24)
+    # video transcription
+    transcribed_text = get_transcribed_text(temp_trimmed)
 
-# Load full video
-original_clip = VideoFileClip(filename)
-# Trim to first 3 minutes (180 seconds)
-test_clip = original_clip.subclip(0, 180)
-test_clip.write_videofile("temp_trimmed.mp4", codec="libx264", fps=24)
-# video transcription
-transcribed_text = get_transcribed_text("temp_trimmed.mp4")
+    # Generate subtitles for this shorter clip
+    text_clips = get_text_clips(transcribed_text, video_size=test_clip.size)
+    text_clips = [clip for clip in text_clips if clip.end <= 180]
+    # Overlay subtitles
+    final = CompositeVideoClip([test_clip] + text_clips)
 
-# Generate subtitles for this shorter clip
-text_clips = get_text_clips(transcribed_text, video_size=test_clip.size)
-text_clips = [clip for clip in text_clips if clip.end <= 180]
-# Overlay subtitles
-final = CompositeVideoClip([test_clip] + text_clips)
+    # Export test version
+    final.write_videofile("test_output.mp4")
 
-# Export test version
-final.write_videofile("test_output.mp4")
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Overlay subtitles on a video using Whisper transcription.\n\n"
+                    "Usage:\n"
+                    "  python script.py <filename> [--test | --full]\n\n"
+                    "Options:\n"
+                    "  --test   Process only the first 3 minutes of the video (default)\n"
+                    "  --full   Process the entire video\n",
+        formatter_class=argparse.RawTextHelpFormatter
+    )
+
+    parser.add_argument("filename", nargs="?", help="Path to the video file (e.g. <filename>.mp4) if files at root of project")
+    parser.add_argument("--test", action="store_true", help="Run in test mode (first 3 minutes only)")
+    parser.add_argument("--full", action="store_true", help="Run in full mode (entire video)")
+
+    # Show help if no arguments are provided
+    if len(sys.argv) == 1:
+        parser.print_help()
+        sys.exit(0)
+
+    args = parser.parse_args()
+
+    if not args.filename:
+        print("Error: You must provide a video filename.\n")
+        parser.print_help()
+        sys.exit(1)
+
+    if args.full:
+        generate_full_video(args.filename)
+    else:
+        test_video_output(args.filename)
+
+if __name__ == "__main__":
+    main()
